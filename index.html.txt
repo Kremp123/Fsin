@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Экзамен стажёра ФСИН</title>
+<style>
+body { margin:0; padding:20px; background:#0b1424; color:#eef3fb; font-family:Arial,sans-serif; }
+.container { max-width:900px; margin:auto; }
+.card { background:#142137; border:1px solid #34445e; border-radius:18px; padding:20px; margin-bottom:20px; }
+h1 { color:#e5b75f; }
+h2 { margin-top:0; }
+input:not([type="radio"]):not([type="checkbox"]) {
+  width:100%; box-sizing:border-box; padding:14px; margin:8px 0 18px;
+  border-radius:10px; border:1px solid #40516b; background:#0d192b; color:#fff; font-size:16px;
+}
+input[type="radio"] { width:auto; margin-right:8px; }
+.question { padding:15px 0; border-bottom:1px solid #34445e; }
+.question p { margin:0 0 8px; }
+label { display:block; padding:8px; cursor:pointer; }
+label.correct { color:#7ee08a; }
+label.wrong { color:#ff7b7b; }
+button {
+  background:#e5b75f; border:0; padding:12px 20px; border-radius:10px;
+  font-size:16px; font-weight:bold; cursor:pointer; margin:6px 6px 0 0;
+}
+button.secondary { background:#2a3b57; color:#eef3fb; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+#result { margin-top:20px; font-size:18px; line-height:1.6; }
+.hidden { display:none; }
+.topbar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:20px; }
+.topbar .user { color:#9fb3d1; }
+table { width:100%; border-collapse:collapse; margin-top:10px; }
+th, td { padding:10px; border-bottom:1px solid #34445e; text-align:left; font-size:14px; }
+th { color:#e5b75f; }
+.err { color:#ff7b7b; margin-top:8px; }
+.small { color:#9fb3d1; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- ВХОД -->
+  <div id="loginScreen" class="card">
+    <h1>Экзамен стажёра ФСИН</h1>
+    <h2>Вход</h2>
+    <input id="loginEmail" type="email" placeholder="Электронная почта">
+    <input id="loginPass" type="password" placeholder="Пароль">
+    <button onclick="login()">Войти</button>
+    <button class="secondary" onclick="register()">Регистрация (новая почта)</button>
+    <div id="loginErr" class="err"></div>
+    <p class="small">Демо-админ: admin@fsin.local / admin123<br>
+    Демо-стажёр: ivanov@fsin.local / 12345</p>
+  </div>
+
+  <!-- ТЕСТ -->
+  <div id="testScreen" class="hidden">
+    <div class="topbar">
+      <h1 style="margin:0">Экзамен стажёра ФСИН</h1>
+      <div>
+        <span class="user" id="whoami"></span>
+        <button class="secondary" onclick="logout()">Выйти</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Данные стажёра</h2>
+      <input id="name" placeholder="Фамилия и имя" required>
+      <input id="rank" placeholder="Звание">
+      <input id="unit" placeholder="Должность / подразделение">
+      <input id="curator" placeholder="Куратор">
+    </div>
+
+    <div class="card">
+      <h2>Тестирование</h2>
+      <div id="questions"></div>
+      <button id="finishBtn" onclick="finishTest()">Завершить экзамен</button>
+      <div id="result"></div>
+    </div>
+  </div>
+
+  <!-- АДМИН -->
+  <div id="adminScreen" class="hidden">
+    <div class="topbar">
+      <h1 style="margin:0">Результаты экзаменов</h1>
+      <div>
+        <span class="user" id="whoamiAdmin"></span>
+        <button class="secondary" onclick="logout()">Выйти</button>
+      </div>
+    </div>
+    <div class="card">
+      <button onclick="exportCSV()">Экспорт CSV</button>
+      <button class="secondary" onclick="clearResults()">Очистить результаты</button>
+      <div id="adminTable"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ===================== ДАННЫЕ ===================== */
+const ADMIN = { email: 'admin@fsin.local', pass: 'admin123' };
+
+// Демо-пользователи (почта -> пароль). В реальном приложении — только на сервере.
+const defaultUsers = {
+  'ivanov@fsin.local': '12345',
+  'petrov@fsin.local': '12345'
+};
+
+const LS_USERS = 'fsin_users';
+const LS_RESULTS = 'fsin_results';
+const LS_SESSION = 'fsin_session';
+
+const questions = [
+["Что должен делать сотрудник при заступлении на службу?",
+["Проверить готовность и получить необходимые указания","Самостоятельно покинуть пост","Игнорировать распоряжения"],0],
+["Как следует обращаться к руководству?",
+["Грубо","Уважительно и согласно установленным правилам","Как к знакомым"],1],
+["Что делать при получении законного распоряжения?",
+["Игнорировать","Выполнить его","Передать другому без объяснений"],1],
+["Можно ли разглашать служебную информацию посторонним?",
+["Да","Нет","Только друзьям"],1],
+["Что делать при обнаружении нарушения?",
+["Сообщить ответственному руководителю","Скрыть нарушение","Не обращать внимания"],0],
+["Как сотрудник должен вести себя с коллегами?",
+["Уважительно","Агрессивно","Пренебрежительно"],0],
+["Можно ли использовать служебное положение в личных целях?",
+["Можно","Нельзя","Если никто не узнает"],1],
+["Что делать при возникновении конфликта?",
+["Усугубить конфликт","Соблюдать порядок и доложить руководству","Оскорблять собеседника"],1],
+["Для чего нужна служебная документация?",
+["Для фиксации служебной информации","Для развлечения","Она не нужна"],0],
+["Можно ли самовольно покидать место службы?",
+["Да","Нет","Если ненадолго"],1],
+["Что важнее всего при исполнении обязанностей?",
+["Дисциплина и соблюдение правил","Личные желания","Скорость любой ценой"],0],
+["Как поступить, если не знаешь порядок действий?",
+["Уточнить у руководителя","Придумать правила","Ничего не делать"],0],
+["Можно ли подделывать служебные документы?",
+["Можно","Нельзя","Если это удобно"],1],
+["Что означает субординация?",
+["Соблюдение порядка служебного подчинения","Свободное общение","Отказ от обязанностей"],0],
+["Как следует реагировать на замечание руководителя?",
+["Спокойно выслушать и исправить ошибку","Начать спорить","Игнорировать"],0],
+["Кому следует сообщать о серьёзном происшествии?",
+["Ответственному руководителю","Посторонним людям","Никому"],0],
+["Можно ли передавать свой служебный аккаунт другому человеку?",
+["Да","Нет","Только знакомому"],1],
+["Что делать при ошибке в документах?",
+["Исправить её установленным способом","Скрыть ошибку","Удалить весь документ"],0],
+["Для чего проводится инструктаж?",
+["Для разъяснения задач и правил службы","Для развлечения","Для отмены обязанностей"],0],
+["Как нужно относиться к посетителям?",
+["Корректно и вежливо","Грубо","Не обращать внимания"],0],
+["Можно ли игнорировать правила подразделения?",
+["Да","Нет","Только если не заметят"],1]
+];
+
+/* ===================== ХРАНИЛИЩЕ ===================== */
+function loadUsers() {
+  let u = localStorage.getItem(LS_USERS);
+  if (!u) {
+    localStorage.setItem(LS_USERS, JSON.stringify(defaultUsers));
+    return { ...defaultUsers };
+  }
+  return JSON.parse(u);
+}
+function saveUsers(u) { localStorage.setItem(LS_USERS, JSON.stringify(u)); }
+
+function loadResults() {
+  return JSON.parse(localStorage.getItem(LS_RESULTS) || '[]');
+}
+function saveResults(r) { localStorage.setItem(LS_RESULTS, JSON.stringify(r)); }
+
+function getSession() {
+  return JSON.parse(localStorage.getItem(LS_SESSION) || 'null');
+}
+function setSession(s) { localStorage.setItem(LS_SESSION, JSON.stringify(s)); }
+function clearSession() { localStorage.removeItem(LS_SESSION); }
+
+/* ===================== АВТОРИЗАЦИЯ ===================== */
+function login() {
+  const email = document.getElementById('loginEmail').value.trim().toLowerCase();
+  const pass = document.getElementById('loginPass').value;
+  const err = document.getElementById('loginErr');
+  err.textContent = '';
+
+  if (!email || !pass) { err.textContent = 'Введите почту и пароль.'; return; }
+
+  if (email === ADMIN.email.toLowerCase() && pass === ADMIN.pass) {
+    setSession({ email, role: 'admin' });
+    showScreen('admin');
+    return;
+  }
+
+  const users = loadUsers();
+  if (users[email] && users[email] === pass) {
+    setSession({ email, role: 'user' });
+    showScreen('test');
+    return;
+  }
+  err.textContent = 'Неверная почта или пароль.';
+}
+
+function register() {
+  const email = document.getElementById('loginEmail').value.trim().toLowerCase();
+  const pass = document.getElementById('loginPass').value;
+  const err = document.getElementById('loginErr');
+  err.textContent = '';
+
+  if (!email || !pass) { err.textContent = 'Введите почту и пароль для регистрации.'; return; }
+  if (email === ADMIN.email.toLowerCase()) { err.textContent = 'Эта почта занята.'; return; }
+
+  const users = loadUsers();
+  if (users[email]) { err.textContent = 'Пользователь с такой почтой уже есть.'; return; }
+  if (pass.length < 4) { err.textContent = 'Пароль слишком короткий (минимум 4).'; return; }
+
+  users[email] = pass;
+  saveUsers(users);
+  setSession({ email, role: 'user' });
+  showScreen('test');
+}
+
+function logout() {
+  clearSession();
+  showScreen('login');
+}
+
+function showScreen(which) {
+  document.getElementById('loginScreen').classList.toggle('hidden', which !== 'login');
+  document.getElementById('testScreen').classList.toggle('hidden', which !== 'test');
+  document.getElementById('adminScreen').classList.toggle('hidden', which !== 'admin');
+
+  const s = getSession();
+  if (which === 'test' && s) {
+    document.getElementById('whoami').textContent = s.email;
+    if (!document.getElementById('questions').children.length) renderQuestions();
+  }
+  if (which === 'admin' && s) {
+    document.getElementById('whoamiAdmin').textContent = s.email;
+    renderAdminTable();
+  }
+}
+
+/* ===================== ТЕСТ ===================== */
+function renderQuestions() {
+  const box = document.getElementById('questions');
+  box.innerHTML = '';
+  questions.forEach((q, i) => {
+    const div = document.createElement('div');
+    div.className = 'question';
+    div.id = 'q' + i;
+    const title = document.createElement('p');
+    title.innerHTML = '<b>' + (i + 1) + '. ' + q[0] + '</b>';
+    div.appendChild(title);
+    q[1].forEach((opt, j) => {
+      const label = document.createElement('label');
+      label.innerHTML = '<input type="radio" name="q' + i + '" value="' + j + '"> ' + opt;
+      div.appendChild(label);
+    });
+    box.appendChild(div);
+  });
+}
+
+function finishTest() {
+  const name = document.getElementById('name').value.trim();
+  if (!name) { alert('Укажите фамилию и имя стажёра.'); document.getElementById('name').focus(); return; }
+
+  const answers = [];
+  let unanswered = false;
+  for (let i = 0; i < questions.length; i++) {
+    const chosen = document.querySelector('input[name="q' + i + '"]:checked');
+    if (!chosen) { unanswered = true; answers.push(null); }
+    else answers.push(Number(chosen.value));
+  }
+  if (unanswered) { alert('Ответьте на все вопросы.'); return; }
+
+  let correct = 0;
+  questions.forEach((q, i) => {
+    const isRight = answers[i] === q[2];
+    if (isRight) correct++;
+    const labels = document.querySelectorAll('#q' + i + ' label');
+    labels.forEach((label, j) => {
+      label.classList.remove('correct', 'wrong');
+      if (j === q[2]) label.classList.add('correct');
+      if (j === answers[i] && j !== q[2]) label.classList.add('wrong');
+    });
+  });
+
+  const total = questions.length;
+  const percent = Math.round((correct / total) * 100);
+  const passed = percent >= 70;
+
+  const s = getSession();
+  const record = {
+    email: s ? s.email : '',
+    name,
+    rank: document.getElementById('rank').value.trim(),
+    unit: document.getElementById('unit').value.trim(),
+    curator: document.getElementById('curator').value.trim(),
+    correct, total, percent, passed,
+    date: new Date().toLocaleString('ru-RU')
+  };
+  const results = loadResults();
+  results.push(record);
+  saveResults(results);
+
+  document.getElementById('result').innerHTML =
+    '<b>' + (passed ? 'Экзамен сдан' : 'Экзамен не сдан') + '</b><br>' +
+    'Стажёр: ' + name + '<br>' +
+    (record.rank ? 'Звание: ' + record.rank + '<br>' : '') +
+    (record.unit ? 'Подразделение: ' + record.unit + '<br>' : '') +
+    (record.curator ? 'Куратор: ' + record.curator + '<br>' : '') +
+    'Правильных ответов: ' + correct + ' из ' + total + ' (' + percent + '%)<br>' +
+    'Порог сдачи: 70%';
+
+  document.getElementById('finishBtn').disabled = true;
+  document.getElementById('result').scrollIntoView({ behavior: 'smooth' });
+}
+
+/* ===================== АДМИН ===================== */
+function renderAdminTable() {
+  const results = loadResults();
+  const box = document.getElementById('adminTable');
+  if (!results.length) { box.innerHTML = '<p class="small">Пока нет результатов.</p>'; return; }
+
+  let html = '<table><thead><tr>' +
+    '<th>Дата</th><th>Почта</th><th>ФИО</th><th>Звание</th><th>Подразделение</th><th>Куратор</th><th>Баллы</th><th>%</th><th>Итог</th>' +
+    '</tr></thead><tbody>';
+  results.forEach(r => {
+    html += '<tr>' +
+      '<td>' + r.date + '</td>' +
+      '<td>' + r.email + '</td>' +
+      '<td>' + r.name + '</td>' +
+      '<td>' + (r.rank || '—') + '</td>' +
+      '<td>' + (r.unit || '—') + '</td>' +
+      '<td>' + (r.curator || '—') + '</td>' +
+      '<td>' + r.correct + '/' + r.total + '</td>' +
+      '<td>' + r.percent + '%</td>' +
+      '<td>' + (r.passed ? 'Сдан' : 'Не сдан') + '</td>' +
+      '</tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+function exportCSV() {
+  const results = loadResults();
+  if (!results.length) { alert('Нет данных для экспорта.'); return; }
+  const header = ['Дата','Почта','ФИО','Звание','Подразделение','Куратор','Баллы','Всего','Процент','Итог'];
+  const rows = results.map(r => [
+    r.date, r.email, r.name, r.rank, r.unit, r.curator,
+    r.correct, r.total, r.percent, r.passed ? 'Сдан' : 'Не сдан'
+  ]);
+  const csv = [header, ...rows]
+    .map(row => row.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';'))
+    .join('\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'fsin_results.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function clearResults() {
+  if (!confirm('Удалить все результаты?')) return;
+  saveResults([]);
+  renderAdminTable();
+}
+
+/* ===================== СТАРТ ===================== */
+(function init() {
+  const s = getSession();
+  if (!s) { showScreen('login'); return; }
+  if (s.role === 'admin') showScreen('admin');
+  else showScreen('test');
+})();
+</script>
+</body>
+</html>
